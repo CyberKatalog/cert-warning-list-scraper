@@ -1,149 +1,169 @@
 #!/bin/bash
+# Downloads CERT.PL domain action logs and maintains metadata for each file.
 
-# Script to download CERT.PL domain actions files
-# This script downloads yearly CERT.PL domain action logs and maintains metadata about each file
+set -euo pipefail
 
+# ---------------------------------------------------------------------------
 # Configuration
-DOWNLOAD_DIR="$(dirname "$0")/data"
-METADATA_FILE="$(dirname "$0")/metadata.json"
+# ---------------------------------------------------------------------------
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+DOWNLOAD_DIR="${SCRIPT_DIR}/data"
+METADATA_FILE="${SCRIPT_DIR}/metadata.json"
 CURRENT_YEAR=$(date +%Y)
 BASE_URL="https://hole.cert.pl/domains/v2"
 START_YEAR=2020
 
-# Create download directory if it doesn't exist
+# ---------------------------------------------------------------------------
+# Initialisation
+# ---------------------------------------------------------------------------
 mkdir -p "$DOWNLOAD_DIR"
 
-# Initialize metadata file if it doesn't exist
 if [ ! -f "$METADATA_FILE" ]; then
   echo "{}" >"$METADATA_FILE"
 fi
 
-# Function to calculate checksum
+# ---------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------
+
+log() {
+  echo "[$(date +"%Y-%m-%d %H:%M:%S")] $*"
+}
+
 calculate_checksum() {
   shasum -a 256 "$1" | cut -d ' ' -f 1
 }
 
-# Function to update metadata for a file
+# Atomically rewrite metadata using a temp file so a crash mid-write cannot
+# corrupt the JSON file.
+jq_inplace() {
+  local filter="$1"
+  shift
+  local tmp
+  tmp=$(mktemp)
+  jq "$filter" "$@" "$METADATA_FILE" >"$tmp" && mv "$tmp" "$METADATA_FILE"
+}
+
+# update_metadata FILE URL DOWNLOAD_TIME_SECONDS SUCCESS(true|false)
 update_metadata() {
   local file="$1"
   local url="$2"
-  local filesize
-  # Check system type for stat compatibility
-  if [[ "$OSTYPE" == "darwin"* ]]; then
-    # macOS
-    filesize=$(stat -f %z "$file")
-  else
-    # Linux and other systems
-    filesize=$(stat -c %s "$file")
-  fi
-  local checksum=$(calculate_checksum "$file")
   local download_time="$3"
   local success="$4"
-  local basename=$(basename "$file")
+  local basename
+  basename=$(basename "$file")
+  local filesize
+  local timestamp
+  timestamp=$(date +"%Y-%m-%d %H:%M:%S")
 
-  # Get current timestamp
-  local timestamp=$(date +"%Y-%m-%d %H:%M:%S")
+  if [[ "$OSTYPE" == "darwin"* ]]; then
+    filesize=$(stat -f %z "$file")
+  else
+    filesize=$(stat -c %s "$file")
+  fi
 
-  # Check if entry exists
+  local checksum
+  checksum=$(calculate_checksum "$file")
+
   if jq -e ".\"$basename\"" "$METADATA_FILE" >/dev/null 2>&1; then
-    # Update existing entry
+    # Entry exists — update fields depending on outcome
     if [ "$success" = "true" ]; then
-      jq --arg basename "$basename" \
-        --arg url "$url" \
-        --arg size "$filesize" \
+      jq_inplace \
+        --arg key      "$basename" \
+        --arg url      "$url" \
+        --argjson size "$filesize" \
         --arg checksum "$checksum" \
-        --arg download_time "$download_time" \
-        --arg timestamp "$timestamp" \
-        '.[$basename].url = $url | 
-          .[$basename].size = $size | 
-          .[$basename].checksum = $checksum | 
-          .[$basename].download_time_seconds = $download_time | 
-          .[$basename].lastSuccess = $timestamp | 
-          .[$basename].last_check = $timestamp' "$METADATA_FILE" >temp.json && mv temp.json "$METADATA_FILE"
+        --argjson dt   "$download_time" \
+        --arg ts       "$timestamp" \
+        '.[$key].url                  = $url   |
+         .[$key].size                 = $size  |
+         .[$key].checksum             = $checksum |
+         .[$key].download_time_seconds = $dt   |
+         .[$key].last_success         = $ts    |
+         .[$key].last_check           = $ts'
     else
-      jq --arg basename "$basename" \
-        --arg timestamp "$timestamp" \
-        '.[$basename].last_check = $timestamp' "$METADATA_FILE" >temp.json && mv temp.json "$METADATA_FILE"
+      jq_inplace \
+        --arg key "$basename" \
+        --arg ts  "$timestamp" \
+        '.[$key].last_check = $ts'
     fi
   else
-    # Create new entry
-    jq --arg basename "$basename" \
-      --arg url "$url" \
-      --arg size "$filesize" \
+    # New entry — initialise download_count to 0; it will be incremented by
+    # the caller immediately after this function returns.
+    jq_inplace \
+      --arg key      "$basename" \
+      --arg url      "$url" \
+      --argjson size "$filesize" \
       --arg checksum "$checksum" \
-      --arg download_time "$download_time" \
-      --arg timestamp "$timestamp" \
-      '.[$basename] = {
-         "url": $url,
-         "size": $size,
-         "checksum": $checksum,
-         "download_time_seconds": $download_time,
-         "lastSuccess": $timestamp,
-         "last_check": $timestamp,
-         "download_count": 1
-       }' "$METADATA_FILE" >temp.json && mv temp.json "$METADATA_FILE"
+      --argjson dt   "$download_time" \
+      --arg ts       "$timestamp" \
+      '.[$key] = {
+         "url":                   $url,
+         "size":                  $size,
+         "checksum":              $checksum,
+         "download_time_seconds": $dt,
+         "last_success":          $ts,
+         "last_check":            $ts,
+         "download_count":        0
+       }'
   fi
 }
 
-# Function to increment download count
 increment_download_count() {
   local basename="$1"
-
-  jq --arg basename "$basename" \
-    '.[$basename].download_count = ((.[$basename].download_count | tonumber) + 1) | .[$basename].download_count |= tostring' \
-    "$METADATA_FILE" >temp.json && mv temp.json "$METADATA_FILE"
+  jq_inplace \
+    --arg key "$basename" \
+    '.[$key].download_count += 1'
 }
 
-# Download files for each year from START_YEAR to current year
-for year in $(seq $START_YEAR $CURRENT_YEAR); do
+# ---------------------------------------------------------------------------
+# Main loop
+# ---------------------------------------------------------------------------
+for year in $(seq "$START_YEAR" "$CURRENT_YEAR"); do
   filename="actions_${year}.log"
   url="${BASE_URL}/${filename}"
   output_file="${DOWNLOAD_DIR}/${filename}"
   temp_file="${DOWNLOAD_DIR}/.${filename}.tmp"
 
-  echo "[$(date +"%Y-%m-%d %H:%M:%S")] Processing $filename..."
+  log "Processing $filename..."
 
-  # Get start time
   start_time=$(date +%s)
 
-  # Download the file to a temporary location
   if curl -s -f -o "$temp_file" "$url"; then
-    # Calculate time taken
     end_time=$(date +%s)
     download_time=$((end_time - start_time))
 
-    # Check if the file already exists
     if [ -f "$output_file" ]; then
       existing_checksum=$(calculate_checksum "$output_file")
       new_checksum=$(calculate_checksum "$temp_file")
 
       if [ "$existing_checksum" != "$new_checksum" ]; then
-        echo "[$(date +"%Y-%m-%d %H:%M:%S")] Checksum changed for $filename, updating file"
+        log "Checksum changed for $filename — updating file"
         mv "$temp_file" "$output_file"
         update_metadata "$output_file" "$url" "$download_time" "true"
         increment_download_count "$filename"
       else
-        echo "[$(date +"%Y-%m-%d %H:%M:%S")] No changes detected for $filename"
+        log "No changes detected for $filename"
         rm "$temp_file"
-        # Update last_check in metadata
         update_metadata "$output_file" "$url" "$download_time" "true"
       fi
     else
-      echo "[$(date +"%Y-%m-%d %H:%M:%S")] Downloaded new file: $filename"
+      log "New file downloaded: $filename"
       mv "$temp_file" "$output_file"
       update_metadata "$output_file" "$url" "$download_time" "true"
+      increment_download_count "$filename"
     fi
   else
-    echo "[$(date +"%Y-%m-%d %H:%M:%S")] Failed to download $filename"
-    # Update metadata to indicate a failed attempt
+    log "ERROR: Failed to download $filename"
+    end_time=$(date +%s)
+    download_time=$((end_time - start_time))
+
     if [ -f "$output_file" ]; then
-      end_time=$(date +%s)
-      download_time=$((end_time - start_time))
       update_metadata "$output_file" "$url" "$download_time" "false"
     fi
-    # Clean up temp file if it exists
+
     [ -f "$temp_file" ] && rm "$temp_file"
   fi
 done
 
-echo "[$(date +"%Y-%m-%d %H:%M:%S")] Download process completed"
+log "Download process completed"

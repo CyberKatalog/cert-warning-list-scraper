@@ -1,91 +1,106 @@
 # CERT.PL Warning List Scraper
 
-This project automatically downloads and maintains an archive of CERT.PL domain action logs from their public repository.
+Automatically downloads and maintains an archive of CERT Polska phishing domain action logs from their public repository.
 
 ## Features
 
-- Automatically downloads CERT.PL domain action logs from 2020 to the current year
-- Validates files using SHA-256 checksums to avoid unnecessary updates
-- Maintains detailed metadata about each file (size, checksum, download times, etc.)
-- Generates summary reports of the downloaded data
-- Configures cron jobs for automatic updates
+- Downloads CERT.PL domain action logs for every year from 2020 to the current year
+- Validates each file with SHA-256 checksums - skips writes when nothing has changed
+- Maintains structured JSON metadata per file (size, checksum, download time, success history)
+- Generates formatted summary reports
+- Sets up cron jobs for fully automated operation
+
+## Requirements
+
+- Bash
+- `curl`
+- `jq`
+- `shasum`
 
 ## Setup
 
 1. Make the scripts executable:
 
-   ```
+   ```bash
    chmod +x *.sh
    ```
 
-2. Run the setup script to configure the cron job:
+2. Configure the cron schedule and prepare the directory structure:
 
-   ```
+   ```bash
    ./setup_cron.sh
    ```
 
-3. Perform an initial download:
+3. Run an initial download:
 
-   ```
+   ```bash
    ./download_cert_files.sh
    ```
 
 4. Generate a summary report:
-   ```
+   ```bash
    ./analyze_cert_data.sh
    ```
 
-## Directory Structure
+## Directory structure
 
-- `data/` - Contains the downloaded log files
-- `reports/` - Contains generated reports
-- `download_cert_files.sh` - Main script for downloading files
-- `analyze_cert_data.sh` - Script for analyzing the downloaded data
-- `setup_cron.sh` - Script for setting up cron jobs
-- `metadata.json` - File containing metadata about each downloaded file
+```
+cert-warning-list-scraper/
+├── data/                        # Downloaded .log files
+├── reports/                     # Generated reports
+├── download_cert_files.sh       # Downloads and validates files
+├── analyze_cert_data.sh         # Generates summary report
+├── setup_cron.sh                # Configures cron jobs
+├── metadata.json                # Per-file download metadata
+└── README.md
+```
 
-## Sample Outputs
+## Metadata format
 
-Sample outputs from this tool can be found at: https://github.com/silesiansolutions/cert-warning-list-scraper/tree/sample_output
-
-## Metadata Format
-
-The metadata.json file maintains information about each downloaded file in the following format:
+`metadata.json` stores one entry per downloaded file:
 
 ```json
 {
   "actions_YYYY.log": {
     "url": "https://hole.cert.pl/domains/v2/actions_YYYY.log",
-    "size": "1234567",
-    "checksum": "sha256hash",
-    "download_time_seconds": "12",
-    "lastSuccess": "YYYY-MM-DD HH:MM:SS",
+    "size": 1234567,
+    "checksum": "sha256...",
+    "download_time_seconds": 12,
+    "last_success": "YYYY-MM-DD HH:MM:SS",
     "last_check": "YYYY-MM-DD HH:MM:SS",
-    "download_count": "1"
-  },
-  ...
+    "download_count": 4
+  }
 }
 ```
 
-## Cron Job Configuration
+`last_success` is updated only when a file is actually saved (new or changed checksum). `last_check` is updated on every run. A divergence between the two means the most recent attempt failed.
 
-By default, the download script runs daily at 3:00 AM and the analyze script runs at 3:30 AM. You can modify this schedule by editing your crontab:
+## Cron schedule
 
-```
+The setup script installs two jobs by default:
+
+| Time  | Script                   |
+| ----- | ------------------------ |
+| 03:00 | `download_cert_files.sh` |
+| 03:30 | `analyze_cert_data.sh`   |
+
+To adjust the schedule:
+
+```bash
 crontab -e
 ```
 
-## Requirements
+Logs are appended to `cron_download.log` in the project directory.
 
-- Bash shell
-- curl
-- jq (for JSON processing)
-- shasum (for checksum calculation)
+## Sample output
+
+Sample output files are available at:
+https://github.com/CyberKatalog/cert-warning-list-scraper/tree/sample_output
 
 ## License
 
-This project is licensed under the MIT License. See the [LICENSE](./LICENSE) file for details.
+Released under the MIT License. See [LICENSE](./LICENSE) for details.
 
 ## Author
 
-This project was created for [Cyber Katalog](https://cyberkatalog.pl) and developed by [Silesian Solutions](https://silesiansolutions.com).
+Created for [Cyber Katalog](https://cyberkatalog.pl) by [Silesian Solutions](https://silesiansolutions.com).

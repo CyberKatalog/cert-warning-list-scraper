@@ -1,0 +1,11 @@
+# Downloaded log files
+data/
+
+# Generated reports
+reports/
+
+# Runtime metadata
+metadata.json
+
+# Cron log
+cron_download.log
