@@ -1,5 +1,8 @@
 # CERT.PL Warning List Scraper
 
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](./LICENSE)
+[![Shell: Bash](https://img.shields.io/badge/Shell-Bash-4EAA25?logo=gnubash&logoColor=white)](https://www.gnu.org/software/bash/)
+
 Automatically downloads and maintains an archive of CERT Polska phishing domain action logs from their public repository.
 
 ## Features
