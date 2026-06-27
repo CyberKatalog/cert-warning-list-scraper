@@ -20,6 +20,13 @@ Automatically downloads and maintains an archive of CERT Polska phishing domain 
 - `jq`
 - `shasum`
 
+## Secrets and environment variables
+
+This scraper requires no secrets and no environment variables. It runs on a local or self-hosted machine via cron, makes anonymous `curl` requests to the public `hole.cert.pl` endpoints, and writes only to the local filesystem.
+
+- GitHub: none (the repo has no GitHub Actions)
+- Cloudflare: none (not deployed to Cloudflare)
+
 ## Setup
 
 1. Make the scripts executable:
